@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- 네트워크 통신을 브라우저 차원에서 차단 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; worker-src blob:; img-src blob:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>ENCX · 로컬 암호화 도구</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1017;--card:#161b25;--line:#2a3242;--txt:#e6e9f0;--dim:#8b94a7;--acc:#6d8cff;--ok:#4cd6a0;--bad:#ff6b7a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.6 system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+main{max-width:720px;margin:0 auto;padding:32px 16px 64px}
+h1{margin:0;font-size:24px}
+.sub{color:var(--dim);margin:4px 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--dim);margin:10px 0 4px}
+label:first-child{margin-top:0}
+input[type=password],input[type=text],textarea{width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font:inherit}
+textarea{min-height:130px;resize:vertical;word-break:break-all}
+input:focus,textarea:focus,button:focus-visible,.drop:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{background:#232b3b;color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:9px 16px;font:inherit;cursor:pointer}
+button.primary{background:var(--acc);border-color:var(--acc);color:#081030;font-weight:700}
+button:disabled{opacity:.4;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.tabs{display:flex;gap:8px;margin-bottom:14px}
+.tabs button{flex:1}
+.tabs button[aria-selected=true]{border-color:var(--acc);color:var(--acc);font-weight:700}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:28px 12px;text-align:center;color:var(--dim);cursor:pointer;word-break:break-all}
+.drop.over{border-color:var(--acc);color:var(--txt)}
+.chk{display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--dim);font-size:13px}
+progress{width:100%;height:10px;accent-color:var(--acc)}
+#status{margin:6px 0;word-break:break-all}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.small{font-size:13px;color:var(--dim)}
+img,video{max-width:100%;max-height:420px;border-radius:10px;margin-top:10px;display:block}
+a.dl{display:inline-block;margin-top:8px;background:var(--ok);color:#06241a;padding:9px 16px;border-radius:9px;font-weight:700;text-decoration:none;word-break:break-all}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>🔐 ENCX</h1>
+  <p class="sub">텍스트 · 사진 · 영상 암호화. 모든 처리는 이 브라우저 안에서만 이루어집니다.</p>
+
+  <section class="card">
+    <label for="pw">비밀번호 (12자 이상 권장)</label>
+    <input type="password" id="pw" autocomplete="new-password">
+    <label for="pw2">비밀번호 확인 (암호화할 때만 필요)</label>
+    <input type="password" id="pw2" autocomplete="new-password">
+    <div class="row">
+      <button id="gen">강력한 비밀번호 생성</button>
+      <button id="show">보기</button>
+      <span id="strength" class="small"></span>
+    </div>
+    <p class="small" style="margin-bottom:0">⚠️ 비밀번호를 잊으면 어떤 방법으로도 복구할 수 없습니다.</p>
+  </section>
+
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tabText" aria-selected="true">텍스트</button>
+    <button role="tab" id="tabFile" aria-selected="false">사진 · 영상 · 파일</button>
+  </div>
+
+  <section class="card" id="textPane">
+    <label for="tin">원문 또는 암호문</label>
+    <textarea id="tin" spellcheck="false" placeholder="암호화할 글, 또는 복호화할 암호문을 붙여넣으세요"></textarea>
+    <div class="row">
+      <button class="primary job" id="tEnc">암호화</button>
+      <button class="job" id="tDec">복호화</button>
+    </div>
+    <label for="tout">결과</label>
+    <textarea id="tout" readonly spellcheck="false"></textarea>
+    <div class="row">
+      <button id="copy">결과 복사</button>
+      <button id="clear">모두 지우기</button>
+    </div>
+  </section>
+
+  <section class="card" id="filePane" hidden>
+    <div class="drop" id="drop" tabindex="0" role="button">여기에 파일을 끌어놓거나 눌러서 선택하세요</div>
+    <input type="file" id="file" hidden>
+    <label class="chk"><input type="checkbox" id="stream"> 디스크에 바로 저장 (수 GB 파일용, PC Chrome·Edge)</label>
+    <div class="row">
+      <button class="primary job" id="fEnc">암호화 (.encx)</button>
+      <button class="job" id="fDec">복호화</button>
+    </div>
+  </section>
+
+  <section class="card" id="result" hidden aria-live="polite">
+    <div id="status"></div>
+    <progress id="bar" max="1" value="0"></progress>
+    <div class="row">
+      <button id="pick" class="primary" hidden>저장 위치 선택</button>
+      <button id="cancel" hidden>취소</button>
+    </div>
+    <div id="output"></div>
+  </section>
+
+  <section class="card small">
+    <b>암호화 구조</b><br>
+    PBKDF2-SHA-512 600,000회 → HKDF 키 분리 → 키 기반 바이트 치환·셔플 → AES-256-GCM.<br>
+    크기를 흐리는 랜덤 노이즈 패딩, 파일명·형식·크기가 담긴 헤더까지 암호화 (고정 식별자 없음).
+  </section>
+</main>
+
+<script type="text/js-worker" id="workerSrc">
+'use strict';
+const ITER = 600000, CHUNK = 1 << 20, SALT = 32, HDR = 1024, TAG = 16;
+const enc = new TextEncoder(), dec = new TextDecoder();
+let waiting = null;
+const wait = () => new Promise(r => waiting = r);
+
+function fillRandom(u8) {
+  for (let i = 0; i < u8.length; i += 65536) crypto.getRandomValues(u8.subarray(i, i + 65536));
+}
+function randomBelow(n) {
+  const a = crypto.getRandomValues(new Uint32Array(2));
+  return Math.floor((a[0] * 2097152 + (a[1] >>> 11)) / 9007199254740992 * n);
+}
+/* Padmé 패딩: 크기를 구간 단위로 올림 */
+function padme(len) {
+  const e = Math.floor(Math.log2(len)), s = Math.floor(Math.log2(e)) + 1, m = 2 ** (e - s);
+  return Math.ceil(len / m) * m;
+}
+
+async function deriveKeys(password, salt) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-512', salt, iterations: ITER }, base, 512);
+  const master = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const sub = (info, alg, use) => crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(info) }, master, { name: alg, length: 256 }, false, use);
+  return {
+    gcm: await sub('encx/v1/aes-gcm', 'AES-GCM', ['encrypt', 'decrypt']),
+    mix: await sub('encx/v1/mix', 'AES-CTR', ['encrypt'])
+  };
+}
+
+/* 조각 번호마다 다른 키스트림 → S-box, XOR 마스크, 셔플 순서 생성 */
+async function material(key, index, n) {
+  const counter = new Uint8Array(16);
+  new DataView(counter.buffer).setUint32(4, index);
+  const need = 1024 + n * 4 + n;
+  const ks = await crypto.subtle.encrypt({ name: 'AES-CTR', counter, length: 64 }, key, new Uint8Array(need + (4 - need % 4) % 4));
+  const sr = new Uint32Array(ks, 0, 256), perm = new Uint32Array(ks, 1024, n), mask = new Uint8Array(ks, 1024 + n * 4, n);
+  const sbox = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) sbox[i] = i;
+  for (let i = 255; i > 0; i--) { const j = sr[i] % (i + 1), t = sbox[i]; sbox[i] = sbox[j]; sbox[j] = t; }
+  return { sbox, perm, mask };
+}
+async function mix(key, index, data) {
+  const n = data.length, { sbox, perm, mask } = await material(key, index, n);
+  for (let i = 0; i < n; i++) data[i] = sbox[data[i] ^ mask[i]];
+  for (let i = n - 1; i > 0; i--) { const j = perm[i] % (i + 1), t = data[i]; data[i] = data[j]; data[j] = t; }
+  return data;
+}
+async function unmix(key, index, data) {
+  const n = data.length, { sbox, perm, mask } = await material(key, index, n);
+  const inv = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) inv[sbox[i]] = i;
+  for (let i = 1; i < n; i++) { const j = perm[i] % (i + 1), t = data[i]; data[i] = data[j]; data[j] = t; }
+  for (let i = 0; i < n; i++) data[i] = inv[data[i]] ^ mask[i];
+  return data;
+}
+
+/* 키는 매번 새 salt에서 나오므로 조각 번호를 nonce로 써도 재사용이 없음 */
+function gcmParams(index) {
+  const iv = new Uint8Array(12);
+  new DataView(iv.buffer).setUint32(8, index);
+  return { name: 'AES-GCM', iv, tagLength: 128 };
+}
+const seal = async (k, i, plain) => crypto.subtle.encrypt(gcmParams(i), k.gcm, await mix(k.mix, i, plain));
+const open = async (k, i, cipher) => unmix(k.mix, i, new Uint8Array(await crypto.subtle.decrypt(gcmParams(i), k.gcm, cipher)));
+
+async function emit(buf, done, total) {
+  const ack = wait();
+  postMessage({ type: 'chunk', buf, progress: total ? done / total : 1 }, [buf]);
+  await ack;
+}
+
+function buildHeader(meta) {
+  let name = Array.from(meta.name).slice(0, 200), bytes;
+  do {
+    bytes = enc.encode(JSON.stringify({ ...meta, name: name.join('') }));
+    name = name.slice(0, -10);
+  } while (bytes.length > HDR - 2);
+  const h = new Uint8Array(HDR);
+  fillRandom(h);
+  new DataView(h.buffer).setUint16(0, bytes.length);
+  h.set(bytes, 2);
+  return h;
+}
+
+async function encrypt({ blob, password, kind, name, mime }) {
+  const size = blob.size;
+  const extra = randomBelow(Math.min(4 << 20, Math.max(1024, Math.floor(size * 0.03))));
+  const total = Math.max(4096, padme(size + extra + 1));
+  const salt = crypto.getRandomValues(new Uint8Array(SALT));
+  postMessage({ type: 'stage', text: '키를 만드는 중…' });
+  const keys = await deriveKeys(password, salt);
+  postMessage({ type: 'stage', text: '암호화 중…' });
+  await emit(salt.slice().buffer, 0, total);
+  await emit(await seal(keys, 0, buildHeader({ v: 1, kind, name, mime: mime.slice(0, 100), size, pad: total - size })), 0, total);
+  for (let off = 0, i = 1; off < total; off += CHUNK, i++) {
+    const part = new Uint8Array(Math.min(CHUNK, total - off));
+    let n = 0;
+    if (off < size) {
+      const src = new Uint8Array(await blob.slice(off, Math.min(off + part.length, size)).arrayBuffer());
+      part.set(src);
+      n = src.length;
+    }
+    fillRandom(part.subarray(n));
+    await emit(await seal(keys, i, part), off + part.length, total);
+  }
+}
+
+async function decrypt({ blob, password }) {
+  const bad = '복호화에 실패했습니다. 비밀번호가 틀렸거나, 데이터가 손상·변조되었거나, ENCX 암호문이 아닙니다.';
+  const hdrEnd = SALT + HDR + TAG;
+  if (blob.size < hdrEnd + 4096 + TAG) throw new Error(bad);
+  const salt = new Uint8Array(await blob.slice(0, SALT).arrayBuffer());
+  postMessage({ type: 'stage', text: '키를 확인하는 중…' });
+  const keys = await deriveKeys(password, salt);
+  let meta;
+  try {
+    const h = await open(keys, 0, await blob.slice(SALT, hdrEnd).arrayBuffer());
+    const len = new DataView(h.buffer).getUint16(0);
+    meta = JSON.parse(dec.decode(h.subarray(2, 2 + len)));
+  } catch { throw new Error(bad); }
+  const total = meta.size + meta.pad;
+  if (blob.size !== hdrEnd + total + Math.ceil(total / CHUNK) * TAG)
+    throw new Error('파일 길이가 맞지 않습니다. 일부가 잘렸거나 덧붙여졌습니다.');
+
+  const go = wait();
+  postMessage({ type: 'meta', meta });
+  await go;
+  postMessage({ type: 'stage', text: '복호화 중…' });
+  for (let off = 0, pos = hdrEnd, i = 1; off < total; off += CHUNK, i++) {
+    const len = Math.min(CHUNK, total - off);
+    let plain;
+    try { plain = await open(keys, i, await blob.slice(pos, pos + len + TAG).arrayBuffer()); }
+    catch { throw new Error(bad); }
+    pos += len + TAG;
+    /* 노이즈 구간도 끝까지 인증하고, 원본 부분만 내보냄 */
+    if (off < meta.size) await emit(plain.slice(0, Math.min(len, meta.size - off)).buffer, off + len, total);
+  }
+}
+
+onmessage = async ({ data }) => {
+  if (data.type === 'ack') { const r = waiting; waiting = null; r && r(); return; }
+  try {
+    await (data.op === 'encrypt' ? encrypt(data) : decrypt(data));
+    postMessage({ type: 'done' });
+  } catch (e) {
+    postMessage({ type: 'error', message: e.message || String(e) });
+  }
+};
+</script>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const workerURL = URL.createObjectURL(new Blob([$('workerSrc').textContent], { type: 'text/javascript' }));
+let current = null, selected = null, urls = [];
+
+const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+function status(text, cls = '') { $('result').hidden = false; $('status').textContent = text; $('status').className = cls; }
+function clearOutput() { urls.forEach(URL.revokeObjectURL); urls = []; $('output').replaceChildren(); }
+function setBusy(b) {
+  document.querySelectorAll('.job').forEach(e => e.disabled = b);
+  $('cancel').hidden = !b;
+  if (!b) $('pick').hidden = true;
+}
+
+/* 작업 실행: sink 가 있으면 디스크에 직접, 없으면 Blob 조각으로 모음 */
+function run(msg, { sink = null, onMeta = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(workerURL), parts = [];
+    const job = current = { sink };
+    const stop = () => { w.terminate(); current = null; };
+    const fail = async e => { stop(); try { await job.sink?.abort(); } catch {} reject(e); };
+    job.cancel = () => fail(new Error('취소했습니다.'));
+    w.onerror = e => fail(new Error(e.message || '작업 스레드를 시작할 수 없습니다.'));
+    w.onmessage = async ({ data }) => {
+      try {
+        if (data.type === 'stage') status(data.text);
+        else if (data.type === 'meta') {
+          if (onMeta) job.sink = await onMeta(data.meta);
+          job.meta = data.meta;
+          if (current === job) w.postMessage({ type: 'ack' });
+        } else if (data.type === 'chunk') {
+          if (job.sink) await job.sink.write(data.buf); else parts.push(new Blob([data.buf]));
+          if (current !== job) return;
+          $('bar').value = data.progress;
+          w.postMessage({ type: 'ack' });
+        } else if (data.type === 'done') {
+          if (job.sink) await job.sink.close();
+          stop();
+          resolve({ parts, meta: job.meta, saved: !!job.sink });
+        } else if (data.type === 'error') fail(new Error(data.message));
+      } catch (e) { fail(e); }
+    };
+    w.postMessage(msg);
+  });
+}
+
+async function guard(fn) {
+  if (current) return;
+  clearOutput(); $('bar').value = 0; setBusy(true);
+  try { await fn(); }
+  catch (e) { status(e.name === 'AbortError' ? '저장을 취소했습니다.' : e.message, 'bad'); }
+  finally { setBusy(false); }
+}
+function password(forEncrypt) {
+  const p = $('pw').value;
+  if (!p) throw new Error('비밀번호를 입력하세요.');
+  if (forEncrypt) {
+    if (Array.from(p).length < 8) throw new Error('암호화 비밀번호는 8자 이상이어야 합니다.');
+    if (p.normalize('NFC') !== $('pw2').value.normalize('NFC')) throw new Error('비밀번호 확인이 일치하지 않습니다.');
+  }
+  return p;
+}
+
+/* ---------- 텍스트 ---------- */
+function toB64(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode.apply(null, u8.subarray(i, i + 32768));
+  return btoa(s);
+}
+function fromB64(str) {
+  let s;
+  try { s = atob(str.replace(/\s+/g, '')); } catch { throw new Error('암호문 형식이 올바르지 않습니다. 전체를 빠짐없이 복사했는지 확인하세요.'); }
+  const u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return u;
+}
+$('tEnc').onclick = () => guard(async () => {
+  $('tout').value = '';
+  const pw = password(true), text = $('tin').value;
+  if (!text) throw new Error('암호화할 텍스트를 입력하세요.');
+  const blob = new Blob([text]);
+  if (blob.size > 5 * 1048576) throw new Error('텍스트는 5MB까지 지원합니다. 더 크면 파일 탭을 사용하세요.');
+  const r = await run({ op: 'encrypt', blob, password: pw, kind: 'text', name: '', mime: 'text/plain' });
+  $('tout').value = toB64(new Uint8Array(await new Blob(r.parts).arrayBuffer()));
+  status('✅ 암호화 완료. 결과를 복사해 보관하세요.', 'ok');
+});
+$('tDec').onclick = () => guard(async () => {
+  $('tout').value = '';
+  const pw = password(false), bytes = fromB64($('tin').value);
+  const r = await run({ op: 'decrypt', blob: new Blob([bytes]), password: pw }, {
+    onMeta: m => { if (m.kind !== 'text') throw new Error('파일 암호문입니다. 파일 탭에서 복호화하세요.'); return null; }
+  });
+  $('tout').value = await new Blob(r.parts).text();
+  status('✅ 복호화 완료', 'ok');
+});
+$('copy').onclick = async () => {
+  if (!$('tout').value) return;
+  try { await navigator.clipboard.writeText($('tout').value); }
+  catch { $('tout').select(); document.execCommand('copy'); }
+  status('📋 복사했습니다.', 'ok');
+};
+$('clear').onclick = () => { $('tin').value = $('tout').value = ''; };
+
+/* ---------- 파일 ---------- */
+function choose(f) {
+  if (!f || current) return;
+  selected = f;
+  $('drop').textContent = `📄 ${f.name} (${fmt(f.size)})`;
+}
+$('drop').onclick = () => $('file').click();
+$('drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
+$('file').onchange = e => { choose(e.target.files[0]); e.target.value = ''; };
+for (const t of ['dragover', 'dragleave', 'drop']) $('drop').addEventListener(t, e => {
+  e.preventDefault();
+  $('drop').classList.toggle('over', t === 'dragover');
+  if (t === 'drop') choose(e.dataTransfer.files[0]);
+});
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
+
+if (!window.showSaveFilePicker) { $('stream').disabled = true; $('stream').parentElement.append(' — 이 브라우저는 미지원'); }
+
+async function openSink(name) {
+  const handle = await showSaveFilePicker({ suggestedName: name });
+  if (selected && handle.name === selected.name)
+    throw new Error('원본과 다른 이름으로 저장하세요.');
+  return handle.createWritable();
+}
+function offer(parts, name, type) {
+  const blob = new Blob(parts, { type }), url = URL.createObjectURL(blob);
+  urls.push(url);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name, className: 'dl', textContent: `⬇ ${name} 저장 (${fmt(blob.size)})` });
+  $('output').append(a);
+  return url;
+}
+const safeName = n => n.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'decrypted.bin';
+
+$('fEnc').onclick = () => guard(async () => {
+  const pw = password(true), f = selected;
+  if (!f) throw new Error('파일을 선택하세요.');
+  const name = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('') + '.encx';
+  const sink = $('stream').checked ? await openSink(name) : null;
+  const r = await run({ op: 'encrypt', blob: f, password: pw, kind: 'file', name: f.name, mime: f.type }, { sink });
+  if (!r.saved) offer(r.parts, name, 'application/octet-stream');
+  status(r.saved ? '✅ 암호화해서 디스크에 저장했습니다.' : '✅ 암호화 완료. 아래 버튼으로 저장하세요.', 'ok');
+});
+
+$('fDec').onclick = () => guard(async () => {
+  const pw = password(false), f = selected, direct = $('stream').checked;
+  if (!f) throw new Error('.encx 파일을 선택하세요.');
+  const r = await run({ op: 'decrypt', blob: f, password: pw }, {
+    onMeta: meta => {
+      if (!direct) return null;
+      const job = current;
+      const name = meta.kind === 'text' ? 'decrypted.txt' : safeName(meta.name);
+      status(`비밀번호 확인 완료: ${name} (${fmt(meta.size)})`);
+      $('pick').hidden = false;
+      return new Promise((resolve, reject) => {
+        $('pick').onclick = async () => {
+          try {
+            const sink = await openSink(name);
+            if (current !== job) { await sink.abort(); return; }
+            $('pick').hidden = true;
+            resolve(sink);
+          } catch (e) { reject(e); }
+        };
+      });
+    }
+  });
+  if (r.saved) return status('✅ 복호화해서 디스크에 저장했습니다.', 'ok');
+  const m = r.meta, name = m.kind === 'text' ? 'decrypted.txt' : safeName(m.name);
+  const url = offer(r.parts, name, m.mime || 'application/octet-stream');
+  const tag = /^image\//.test(m.mime) ? 'img' : /^video\//.test(m.mime) ? 'video' : null;
+  if (tag) {
+    const el = document.createElement(tag);
+    el.src = url; el.controls = true; el.alt = '복호화한 이미지 미리보기';
+    $('output').append(el);
+  }
+  status('✅ 복호화 완료. 아래 버튼으로 원본을 저장하세요.', 'ok');
+});
+
+$('cancel').onclick = () => current?.cancel();
+
+/* ---------- 공통 UI ---------- */
+function tab(isText) {
+  $('textPane').hidden = !isText; $('filePane').hidden = isText;
+  $('tabText').setAttribute('aria-selected', isText);
+  $('tabFile').setAttribute('aria-selected', !isText);
+}
+$('tabText').onclick = () => tab(true);
+$('tabFile').onclick = () => tab(false);
+function strength() {
+  const p = $('pw').value;
+  const pool = (/[a-z]/.test(p) ? 26 : 0) + (/[A-Z]/.test(p) ? 26 : 0) + (/\d/.test(p) ? 10 : 0) + (/[^a-zA-Z0-9]/.test(p) ? 32 : 0);
+  const bits = p ? Array.from(p).length * Math.log2(pool) : 0;
+  const weak = new Set(p).size < 6;
+  $('strength').textContent = !p ? '' : weak || bits < 50 ? '강도: 약함' : bits < 80 ? '강도: 보통' : '강도: 강함 (추정)';
+  $('strength').className = 'small ' + (!p ? '' : weak || bits < 50 ? 'bad' : bits >= 80 ? 'ok' : '');
+}
+$('pw').oninput = strength;
+$('show').onclick = () => {
+  const show = $('pw').type === 'password';
+  $('pw').type = $('pw2').type = show ? 'text' : 'password';
+  $('show').textContent = show ? '숨기기' : '보기';
+};
+$('gen').onclick = () => {
+  const c = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*-_=+';
+  let p = '';
+  while (p.length < 24) {
+    const [b] = crypto.getRandomValues(new Uint8Array(1));
+    if (b < 256 - 256 % c.length) p += c[b % c.length];
+  }
+  $('pw').value = $('pw2').value = p;
+  if ($('pw').type === 'password') $('show').click();
+  strength();
+};
+window.addEventListener('beforeunload', e => { if (current) e.preventDefault(); });
+if (!window.crypto?.subtle) {
+  status('이 환경에서는 Web Crypto를 쓸 수 없습니다. 파일을 저장해 최신 브라우저로 여세요.', 'bad');
+  document.querySelectorAll('.job').forEach(e => e.disabled = true);
+}
+</script>
+</body>
+</html>
