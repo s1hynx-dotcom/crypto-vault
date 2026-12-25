@@ -103,8 +103,9 @@ a.dl{display:inline-block;margin-top:8px;background:var(--ok);color:#06241a;padd
   </section>
 </main>
 
-<script type="text/js-worker" id="workerSrc">
+<script>
 'use strict';
+function createEngine(postMessage) {
 const ITER = 600000, CHUNK = 1 << 20, SALT = 32, HDR = 1024, TAG = 16;
 const enc = new TextEncoder(), dec = new TextDecoder();
 let waiting = null;
@@ -245,21 +246,23 @@ async function decrypt({ blob, password }) {
   }
 }
 
-onmessage = async ({ data }) => {
+return async ({ data }) => {
   if (data.type === 'ack') { const r = waiting; waiting = null; r && r(); return; }
   try {
+    if (!globalThis.crypto?.subtle) throw new Error('이 뷰어에서는 보안 암호화(Web Crypto)가 제한되어 있습니다. Safari 또는 웹 주소(https)로 열어 주세요.');
     await (data.op === 'encrypt' ? encrypt(data) : decrypt(data));
     postMessage({ type: 'done' });
   } catch (e) {
     postMessage({ type: 'error', message: e.message || String(e) });
   }
 };
-</script>
+}
 
-<script>
-'use strict';
 const $ = id => document.getElementById(id);
-const workerURL = URL.createObjectURL(new Blob([$('workerSrc').textContent], { type: 'text/javascript' }));
+let workerURL = null;
+try {
+  workerURL = URL.createObjectURL(new Blob(['onmessage=(' + createEngine.toString() + ')(m=>postMessage(m));'], { type: 'text/javascript' }));
+} catch {}
 let current = null, selected = null, urls = [];
 
 const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
@@ -271,35 +274,78 @@ function setBusy(b) {
   if (!b) $('pick').hidden = true;
 }
 
-/* 작업 실행: sink 가 있으면 디스크에 직접, 없으면 Blob 조각으로 모음 */
+/* 작업 실행: Web Worker 우선, 인앱 뷰어 등에서 차단되면 메인 스레드로 자동 폴백 */
 function run(msg, { sink = null, onMeta = null } = {}) {
   return new Promise((resolve, reject) => {
-    const w = new Worker(workerURL), parts = [];
+    const parts = [];
     const job = current = { sink };
-    const stop = () => { w.terminate(); current = null; };
-    const fail = async e => { stop(); try { await job.sink?.abort(); } catch {} reject(e); };
+    let w = null, inlineSend = null, started = false, settled = false;
+    const stop = () => {
+      if (w) { try { w.terminate(); } catch {} w = null; }
+      inlineSend = null;
+      if (current === job) current = null;
+    };
+    const fail = async e => {
+      if (settled) return;
+      settled = true;
+      stop();
+      try { await job.sink?.abort(); } catch {}
+      reject(e);
+    };
     job.cancel = () => fail(new Error('취소했습니다.'));
-    w.onerror = e => fail(new Error(e.message || '작업 스레드를 시작할 수 없습니다.'));
-    w.onmessage = async ({ data }) => {
+
+    const postBack = m => {
+      if (settled || current !== job) return;
+      if (w) w.postMessage(m);
+      else if (inlineSend) setTimeout(() => inlineSend({ data: m }), 0);
+    };
+
+    const handle = async data => {
+      if (settled || current !== job) return;
+      started = true;
       try {
         if (data.type === 'stage') status(data.text);
         else if (data.type === 'meta') {
           if (onMeta) job.sink = await onMeta(data.meta);
           job.meta = data.meta;
-          if (current === job) w.postMessage({ type: 'ack' });
+          postBack({ type: 'ack' });
         } else if (data.type === 'chunk') {
           if (job.sink) await job.sink.write(data.buf); else parts.push(new Blob([data.buf]));
-          if (current !== job) return;
+          if (current !== job || settled) return;
           $('bar').value = data.progress;
-          w.postMessage({ type: 'ack' });
+          postBack({ type: 'ack' });
         } else if (data.type === 'done') {
           if (job.sink) await job.sink.close();
+          settled = true;
           stop();
           resolve({ parts, meta: job.meta, saved: !!job.sink });
         } else if (data.type === 'error') fail(new Error(data.message));
       } catch (e) { fail(e); }
     };
-    w.postMessage(msg);
+
+    const startInline = () => {
+      if (settled) return;
+      w = null;
+      inlineSend = createEngine(data => setTimeout(() => handle(data), 0));
+      inlineSend({ data: msg });
+    };
+
+    if (!workerURL || typeof Worker === 'undefined') { startInline(); return; }
+    try {
+      w = new Worker(workerURL);
+      w.onerror = () => {
+        if (!started && !settled) {
+          try { w.terminate(); } catch {}
+          startInline();
+        } else {
+          fail(new Error('작업 중 스레드 오류가 발생했습니다.'));
+        }
+      };
+      w.onmessage = ({ data }) => handle(data);
+      w.postMessage(msg);
+    } catch {
+      startInline();
+    }
   });
 }
 
